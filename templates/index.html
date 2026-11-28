@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Spam Email Classifier</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}" />
+</head>
+<body>
+    <main class="page-shell">
+        <header class="app-header">
+            <div class="header-badge">NLP Security Screening</div>
+            <h1>Spam Email Classifier</h1>
+            <p class="subtitle">
+                Real-time message screening powered by <strong>TF-IDF</strong> feature extraction
+                and a calibrated <strong>LinearSVC</strong> classifier.
+            </p>
+        </header>
+
+        <section class="classifier-card" aria-label="Email analyzer">
+            <div class="toolbar">
+                <span class="toolbar-label">Quick Samples</span>
+                <div class="sample-actions">
+                    <button type="button" class="btn btn-secondary" id="loadSpamBtn">
+                        Load Sample Spam
+                    </button>
+                    <button type="button" class="btn btn-secondary" id="loadSafeBtn">
+                        Load Sample Safe Email
+                    </button>
+                    <button type="button" class="btn btn-ghost" id="clearBtn">
+                        Clear
+                    </button>
+                </div>
+            </div>
+
+            <form id="classifierForm" novalidate>
+                <label for="emailText" class="input-label">Email Content</label>
+                <textarea
+                    id="emailText"
+                    name="email_text"
+                    rows="8"
+                    placeholder="Paste an email subject and body here to evaluate spam risk..."
+                    required
+                ></textarea>
+
+                <div class="form-footer">
+                    <span class="hint-text">Tip: Press Ctrl + Enter to analyze</span>
+                    <button type="submit" class="btn btn-primary" id="analyzeBtn">
+                        <span class="spinner" id="btnSpinner" aria-hidden="true"></span>
+                        <span id="btnLabel">Analyze Email</span>
+                    </button>
+                </div>
+            </form>
+
+            <div id="errorBanner" class="error-banner" role="alert" hidden></div>
+
+            <section
+                id="resultCard"
+                class="result-card"
+                aria-live="polite"
+                aria-label="Classification result"
+                hidden
+            >
+                <div class="result-top">
+                    <div>
+                        <span class="result-eyebrow">Classification</span>
+                        <div class="badge-row">
+                            <span id="predictionBadge" class="status-badge"></span>
+                        </div>
+                    </div>
+                    <div class="confidence-readout">
+                        <span class="result-eyebrow">Confidence</span>
+                        <strong id="confidenceValue" class="confidence-value">0.00%</strong>
+                    </div>
+                </div>
+
+                <div class="progress-section">
+                    <div class="progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" id="confidenceBarTrack">
+                        <div class="progress-fill" id="confidenceBarFill"></div>
+                    </div>
+                </div>
+
+                <div class="triggers-section">
+                    <span class="result-eyebrow">Top Trigger Words (TF-IDF)</span>
+                    <div id="triggersList" class="triggers-list"></div>
+                </div>
+            </section>
+        </section>
+    </main>
+
+    <script>
+        const SAMPLE_SPAM =
+            "URGENT! Congratulations! You have been selected to WIN a FREE £1,000 cash reward. " +
+            "Claim your prize now by replying WIN to 87121 or clicking http://claim-reward-now.example.com. " +
+            "Valid for 12 hours only!";
+
+        const SAMPLE_SAFE =
+            "Hi team, just following up on tomorrow's project sync at 10:30 AM. " +
+            "I've updated the sprint notes with the latest testing checklist. Let me know if you need anything before we meet.";
+
+        const form = document.getElementById("classifierForm");
+        const emailInput = document.getElementById("emailText");
+        const loadSpamBtn = document.getElementById("loadSpamBtn");
+        const loadSafeBtn = document.getElementById("loadSafeBtn");
+        const clearBtn = document.getElementById("clearBtn");
+        const analyzeBtn = document.getElementById("analyzeBtn");
+        const btnLabel = document.getElementById("btnLabel");
+        const errorBanner = document.getElementById("errorBanner");
+        const resultCard = document.getElementById("resultCard");
+        const predictionBadge = document.getElementById("predictionBadge");
+        const confidenceValue = document.getElementById("confidenceValue");
+        const confidenceBarFill = document.getElementById("confidenceBarFill");
+        const confidenceBarTrack = document.getElementById("confidenceBarTrack");
+        const triggersList = document.getElementById("triggersList");
+
+        function setLoading(isLoading) {
+            analyzeBtn.disabled = isLoading;
+            analyzeBtn.classList.toggle("is-loading", isLoading);
+            btnLabel.textContent = isLoading ? "Analyzing..." : "Analyze Email";
+        }
+
+        function showError(message) {
+            errorBanner.textContent = message;
+            errorBanner.hidden = false;
+        }
+
+        function hideError() {
+            errorBanner.hidden = true;
+            errorBanner.textContent = "";
+        }
+
+        function renderResult(data) {
+            const isSpam = data.prediction === "Spam";
+            const confidence = Number(data.confidence || 0);
+            const clamped = Math.max(0, Math.min(100, confidence));
+
+            resultCard.classList.toggle("is-spam", isSpam);
+            resultCard.classList.toggle("is-safe", !isSpam);
+
+            predictionBadge.textContent = data.prediction;
+            predictionBadge.className = "status-badge " + (isSpam ? "badge-spam" : "badge-safe");
+
+            confidenceValue.textContent = clamped.toFixed(2) + "%";
+            confidenceBarFill.style.width = clamped + "%";
+            confidenceBarFill.className = "progress-fill " + (isSpam ? "fill-spam" : "fill-safe");
+            confidenceBarTrack.setAttribute("aria-valuenow", clamped.toFixed(2));
+
+            triggersList.innerHTML = "";
+            const triggers = Array.isArray(data.top_triggers) ? data.top_triggers : [];
+            if (triggers.length === 0) {
+                const emptyNote = document.createElement("span");
+                emptyNote.className = "trigger-empty";
+                emptyNote.textContent = "No vocabulary trigger tokens detected.";
+                triggersList.appendChild(emptyNote);
+            } else {
+                triggers.forEach((word) => {
+                    const pill = document.createElement("span");
+                    pill.className = "trigger-pill " + (isSpam ? "pill-spam" : "pill-safe");
+                    pill.textContent = word;
+                    triggersList.appendChild(pill);
+                });
+            }
+
+            resultCard.hidden = false;
+        }
+
+        async function analyzeEmail() {
+            hideError();
+            const text = emailInput.value;
+            if (!text.trim()) {
+                resultCard.hidden = true;
+                showError("Please enter or load an email message before analyzing.");
+                emailInput.focus();
+                return;
+            }
+
+            setLoading(true);
+            try {
+                const response = await fetch("/predict", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ email_text: text }),
+                });
+
+                const data = await response.json();
+                if (!response.ok) {
+                    throw new Error(data.error || "Prediction request failed.");
+                }
+                renderResult(data);
+            } catch (err) {
+                resultCard.hidden = true;
+                showError(err.message || "Unable to reach the classification service.");
+            } finally {
+                setLoading(false);
+            }
+        }
+
+        loadSpamBtn.addEventListener("click", () => {
+            emailInput.value = SAMPLE_SPAM;
+            hideError();
+            emailInput.focus();
+        });
+
+        loadSafeBtn.addEventListener("click", () => {
+            emailInput.value = SAMPLE_SAFE;
+            hideError();
+            emailInput.focus();
+        });
+
+        clearBtn.addEventListener("click", () => {
+            emailInput.value = "";
+            hideError();
+            resultCard.hidden = true;
+            emailInput.focus();
+        });
+
+        form.addEventListener("submit", (event) => {
+            event.preventDefault();
+            analyzeEmail();
+        });
+
+        emailInput.addEventListener("keydown", (event) => {
+            if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
+                event.preventDefault();
+                analyzeEmail();
+            }
+        });
+    </script>
+</body>
+</html>
